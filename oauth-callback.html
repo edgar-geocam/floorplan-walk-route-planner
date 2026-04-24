@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8" />
+<title>ArcGIS Login</title>
+<style>
+  body {
+    font-family: 'Segoe UI', system-ui, sans-serif;
+    background: #1a1a2e; color: #e0e0e0;
+    display: flex; align-items: center; justify-content: center;
+    height: 100vh; margin: 0;
+  }
+  .msg { text-align: center; }
+  .msg h2 { color: #2ecc71; margin-bottom: 8px; }
+  .msg p { color: #a0a0c0; font-size: 14px; }
+  .error h2 { color: #e94560; }
+</style>
+</head>
+<body>
+<div class="msg" id="msg">
+  <h2>Logging in...</h2>
+  <p>Please wait.</p>
+</div>
+<script>
+(function() {
+  const msgEl = document.getElementById('msg');
+
+  // The token comes back in the URL hash fragment: #access_token=...&expires_in=...&token_type=bearer
+  const hash = window.location.hash.substring(1);
+  const params = new URLSearchParams(hash);
+  const accessToken = params.get('access_token');
+  const error = params.get('error');
+  const errorDesc = params.get('error_description');
+
+  if (error) {
+    msgEl.classList.add('error');
+    msgEl.innerHTML = `<h2>Login Failed</h2><p>${errorDesc || error}</p><p>You can close this window.</p>`;
+    return;
+  }
+
+  if (accessToken) {
+    // Send token back to the parent window
+    if (window.opener) {
+      window.opener.postMessage({ type: 'agol-oauth-token', token: accessToken }, window.location.origin);
+      msgEl.innerHTML = '<h2>Logged in!</h2><p>This window will close automatically.</p>';
+      setTimeout(() => window.close(), 1000);
+    } else {
+      msgEl.innerHTML = '<h2>Logged in!</h2><p>Token received but parent window not found. You can close this window.</p>';
+    }
+  } else {
+    msgEl.classList.add('error');
+    msgEl.innerHTML = '<h2>No token received</h2><p>Something went wrong. Please try again.</p>';
+  }
+})();
+</script>
+</body>
+</html>

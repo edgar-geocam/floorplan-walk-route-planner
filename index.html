@@ -1,0 +1,2039 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Floorplan Georeferencer &amp; Walk Route Planner</title>
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" />
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans:wght@400;500;600;700&display=swap" />
+<style>
+  /* palette: #93A5CF (blue-gray), #E4EFE9 (mint), #7B8EC2 (deeper blue), #4A5A8A (dark accent) */
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: 'Noto Sans', sans-serif; background: #E4EFE9; color: #2c3e50; height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+
+  #toolbar {
+    display: flex; align-items: center; gap: 6px; padding: 6px 12px;
+    background: #93A5CF; border-bottom: 2px solid #7B8EC2; flex-shrink: 0; flex-wrap: wrap;
+  }
+  .btn {
+    padding: 5px 12px; border: 1px solid #7B8EC2; background: #fff;
+    color: #4A5A8A; border-radius: 4px; cursor: pointer; font-size: 11px;
+    transition: all 0.2s; white-space: nowrap; font-weight: 500;
+  }
+  .btn:hover { background: #E4EFE9; }
+  .btn.active { background: #4A5A8A; border-color: #4A5A8A; color: #fff; }
+  .btn.success { background: #2ecc71; border-color: #27ae60; color: #fff; }
+  .btn:disabled { opacity: 0.35; cursor: not-allowed; }
+  .separator { width: 1px; height: 24px; background: #7B8EC2; flex-shrink: 0; }
+  select.btn { padding: 4px 6px; }
+
+  .step {
+    display: flex; align-items: center; gap: 4px; padding: 4px 10px;
+    border: 1px solid #7B8EC2; border-radius: 4px; font-size: 11px;
+    cursor: pointer; transition: all 0.2s; background: #fff;
+  }
+  .step .step-num {
+    width: 18px; height: 18px; border-radius: 50%; background: #b0bec5;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 10px; font-weight: bold; color: #fff; flex-shrink: 0;
+  }
+  .step.current { border-color: #4A5A8A; background: #dce3f5; }
+  .step.current .step-num { background: #4A5A8A; color: #fff; }
+  .step.done { border-color: #2ecc71; }
+  .step.done .step-num { background: #2ecc71; color: #fff; }
+  .step .step-label { color: #607d8b; }
+  .step.current .step-label { color: #2c3e50; font-weight: 600; }
+  .step.done .step-label { color: #27ae60; }
+
+  #main { display: flex; flex: 1; overflow: hidden; }
+
+  #floorplan-panel {
+    width: 40%; min-width: 0; background: #d5dfe6; position: relative;
+    border-right: 2px solid #93A5CF; display: flex; flex-direction: column;
+    transition: width 0.4s ease, min-width 0.4s ease, padding 0.4s ease, border 0.4s ease;
+    overflow: hidden;
+  }
+  #floorplan-panel.collapsed {
+    width: 0 !important; min-width: 0 !important; border-right: none; padding: 0;
+  }
+  #floorplan-panel.collapsed > * { display: none; }
+  #floorplan-header {
+    padding: 6px 12px; background: #93A5CF; font-size: 12px; color: #fff;
+    border-bottom: 1px solid #7B8EC2; flex-shrink: 0; display: flex;
+    justify-content: space-between; align-items: center;
+  }
+  #floorplan-container { flex: 1; overflow: hidden; position: relative; cursor: default; }
+  #floorplan-container.crosshair { cursor: crosshair; }
+  #floorplan-container.grabbing { cursor: grabbing !important; }
+  #floorplan-canvas { position: absolute; top: 0; left: 0; }
+
+  #map-panel { flex: 1; position: relative; }
+  #map { width: 100%; height: 100%; }
+
+  #panel-toggle {
+    position: absolute; top: 10px; left: 10px; z-index: 10;
+    padding: 6px 10px; background: #fff; border: 1px solid #93A5CF;
+    color: #4A5A8A; border-radius: 4px; cursor: pointer; font-size: 11px;
+    box-shadow: 0 2px 6px rgba(0,0,0,0.15);
+  }
+  #panel-toggle:hover { background: #E4EFE9; }
+
+  /* Map search bar */
+  #map-search {
+    position: absolute; top: 10px; left: 10px; z-index: 10;
+    width: 300px;
+  }
+  #map-search-row {
+    display: flex; gap: 0; box-shadow: 0 2px 8px rgba(0,0,0,0.15); border-radius: 4px; overflow: hidden;
+  }
+  #map-search input {
+    flex: 1; padding: 7px 10px; border: 1px solid #93A5CF; border-right: none;
+    font-size: 12px; font-family: 'Noto Sans', sans-serif; color: #2c3e50;
+    outline: none; background: #fff;
+  }
+  #map-search input::placeholder { color: #93A5CF; }
+  #map-search button {
+    padding: 7px 12px; background: #4A5A8A; color: #fff; border: 1px solid #4A5A8A;
+    cursor: pointer; font-size: 12px; font-family: 'Noto Sans', sans-serif;
+  }
+  #map-search button:hover { background: #3d4d78; }
+  #map-search-results {
+    background: #fff; border: 1px solid #93A5CF; border-top: none;
+    border-radius: 0 0 4px 4px; box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+    max-height: 260px; overflow-y: auto; display: none; margin-top: -1px;
+  }
+  #map-search-results.visible { display: block; }
+  .search-result {
+    padding: 7px 10px; font-size: 11px; cursor: pointer; border-bottom: 1px solid #E4EFE9;
+    color: #2c3e50; line-height: 1.4;
+  }
+  .search-result:hover, .search-result.active { background: #E4EFE9; }
+  .search-result:last-child { border-bottom: none; }
+
+  /* Floorplan zoom info */
+  #fp-zoom-info {
+    position: absolute; bottom: 6px; right: 8px; font-size: 10px; color: #7B8EC2;
+    pointer-events: none; z-index: 5;
+  }
+
+  #stats {
+    background: #93A5CF; border-top: 2px solid #7B8EC2; padding: 6px 16px;
+    display: flex; gap: 20px; align-items: center; flex-shrink: 0; flex-wrap: wrap;
+  }
+  .stat-group { display: flex; align-items: center; gap: 5px; }
+  .stat-color { width: 12px; height: 12px; border-radius: 2px; flex-shrink: 0; }
+  .stat-label { font-size: 11px; color: #E4EFE9; }
+  .stat-value { font-size: 12px; font-weight: 600; color: #fff; }
+  #stats .total { border-left: 1px solid #7B8EC2; padding-left: 16px; }
+
+  #status-bar {
+    padding: 4px 12px; background: #4A5A8A; font-size: 11px; color: #E4EFE9;
+    flex-shrink: 0; min-height: 22px;
+  }
+
+  .toolbar-right { margin-left: auto; display: flex; gap: 6px; align-items: center; }
+  .map-crosshair .maplibregl-canvas { cursor: crosshair !important; }
+
+  /* Step transition popup */
+  #step-popup-overlay {
+    display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.4);
+    z-index: 9999; align-items: center; justify-content: center;
+  }
+  #step-popup-overlay.visible { display: flex; }
+  #step-popup {
+    background: #fff; border: 2px solid #93A5CF; border-radius: 12px;
+    padding: 30px 40px; max-width: 460px; text-align: center;
+    box-shadow: 0 20px 60px rgba(0,0,0,0.2); animation: popIn 0.3s ease;
+  }
+  @keyframes popIn {
+    from { transform: scale(0.85); opacity: 0; }
+    to { transform: scale(1); opacity: 1; }
+  }
+  #step-popup .popup-step-num {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 40px; height: 40px; border-radius: 50%; background: #4A5A8A;
+    color: #fff; font-size: 20px; font-weight: bold; margin-bottom: 12px;
+  }
+  #step-popup h2 { color: #2c3e50; margin-bottom: 8px; font-size: 18px; }
+  #step-popup p { color: #607d8b; font-size: 13px; line-height: 1.6; margin-bottom: 20px; }
+  #step-popup .popup-btn {
+    padding: 10px 30px; background: #4A5A8A; border: none; color: #fff;
+    border-radius: 6px; cursor: pointer; font-size: 14px; font-weight: 600;
+  }
+  #step-popup .popup-btn:hover { background: #3d4d78; }
+
+  /* AGOL Sync modal */
+  #agol-modal-overlay {
+    display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.4);
+    z-index: 9999; align-items: center; justify-content: center;
+  }
+  #agol-modal-overlay.visible { display: flex; }
+  #agol-modal {
+    background: #fff; border: 2px solid #93A5CF; border-radius: 12px;
+    padding: 24px 32px; max-width: 480px; width: 90%;
+    box-shadow: 0 20px 60px rgba(0,0,0,0.2);
+  }
+  #agol-modal h3 { color: #2c3e50; margin-bottom: 16px; }
+  #agol-modal label { display: block; font-size: 12px; color: #607d8b; margin-bottom: 4px; margin-top: 12px; }
+  #agol-modal input, #agol-modal select {
+    width: 100%; padding: 8px 10px; background: #E4EFE9; border: 1px solid #93A5CF;
+    color: #2c3e50; border-radius: 4px; font-size: 12px;
+  }
+  #agol-modal .modal-btns { display: flex; gap: 10px; margin-top: 20px; justify-content: flex-end; }
+  #agol-modal .modal-btns button { padding: 8px 20px; border-radius: 4px; cursor: pointer; font-size: 12px; border: none; }
+  #agol-sync-btn { background: #4A5A8A; color: #fff; }
+  #agol-sync-btn:hover { background: #3d4d78; }
+  #agol-cancel-btn { background: #E4EFE9; color: #4A5A8A; }
+  #agol-status { font-size: 11px; color: #4A5A8A; margin-top: 12px; min-height: 16px; }
+</style>
+</head>
+<body>
+
+<!-- Step transition popup -->
+<div id="step-popup-overlay">
+  <div id="step-popup">
+    <div class="popup-step-num" id="popup-step-num">2</div>
+    <h2 id="popup-title">Place QR Codes</h2>
+    <p id="popup-desc">Click on the map to place QR code markers at each QR code location. When you're done, click the next step.</p>
+    <button class="popup-btn" onclick="dismissPopup()">Got it</button>
+  </div>
+</div>
+
+<!-- AGOL Sync modal -->
+<div id="agol-modal-overlay">
+  <div id="agol-modal">
+    <h3>Sync to ArcGIS Online</h3>
+    <label>Portal URL</label>
+    <input type="text" id="agol-url" placeholder="https://myorg.maps.arcgis.com" />
+    <label>Client ID <span style="color:#666;font-size:10px;">(from AGOL > Settings > Developer > New App)</span></label>
+    <input type="text" id="agol-client-id" placeholder="e.g. xA1b2C3d4E5f6..." />
+    <label>Item Title</label>
+    <input type="text" id="agol-title" value="Walk Route Survey" />
+
+    <div id="agol-auth-section" style="margin-top:16px; text-align:center;">
+      <div id="agol-logged-in" style="display:none; margin-bottom:8px;">
+        <span style="color:#2ecc71; font-size:12px;">Logged in as <strong id="agol-username"></strong></span>
+      </div>
+      <button class="btn" style="padding:8px 24px; background:#0079c1; border-color:#0079c1; color:#fff; font-size:13px;"
+              id="agol-login-btn" onclick="loginToAGOL()">Log in with ArcGIS</button>
+    </div>
+
+    <details style="margin-top:14px;">
+      <summary style="cursor:pointer; font-size:11px; color:#666;">Advanced: paste token manually</summary>
+      <label>Access Token</label>
+      <input type="text" id="agol-token" placeholder="Paste your token..." />
+    </details>
+
+    <div id="agol-status"></div>
+    <div class="modal-btns">
+      <button id="agol-cancel-btn" onclick="closeAgolModal()">Cancel</button>
+      <button id="agol-sync-btn" onclick="syncToAGOL()">Sync</button>
+    </div>
+  </div>
+</div>
+
+<!-- Toolbar -->
+<div id="toolbar">
+  <div class="step current" id="step-1" onclick="activateStep(1)">
+    <span class="step-num">1</span><span class="step-label">Georeference</span>
+  </div>
+  <div class="step" id="step-2" onclick="activateStep(2)">
+    <span class="step-num">2</span><span class="step-label">QR Codes</span>
+  </div>
+  <div class="step" id="step-3" onclick="activateStep(3)">
+    <span class="step-num">3</span><span class="step-label">Indoor Trunk</span>
+  </div>
+  <div class="step" id="step-4" onclick="activateStep(4)">
+    <span class="step-num">4</span><span class="step-label">Outdoor</span>
+  </div>
+
+  <div class="separator"></div>
+  <button class="btn" id="branch-btn" onclick="setMode('draw','branch')">Branch</button>
+  <button class="btn" id="link-btn" onclick="setMode('draw','link')">Link</button>
+  <button class="btn" id="room-btn" onclick="setMode('room')">Rooms</button>
+
+  <div class="separator"></div>
+  <select class="btn" id="basemap-select" onchange="changeBasemap()">
+    <option value="carto-light">Carto Light</option>
+    <option value="carto-dark">Carto Dark</option>
+    <option value="osm">OpenStreetMap</option>
+    <option value="esri-sat">Esri Satellite</option>
+  </select>
+
+  <div class="toolbar-right">
+    <button class="btn" onclick="exportPDF()">Export PDF</button>
+    <button class="btn" onclick="openAgolModal()">Sync AGOL</button>
+    <button class="btn" onclick="undoLast()">Undo</button>
+    <button class="btn" onclick="clearAll()">Clear All</button>
+  </div>
+</div>
+
+<!-- Main -->
+<div id="main">
+  <div id="floorplan-panel">
+    <div id="floorplan-header">
+      <span>Floorplan</span>
+      <div style="display:flex;gap:4px;align-items:center;">
+        <button class="btn" onclick="document.getElementById('fp-file-input').click()" style="padding:2px 8px;">Load Image</button>
+        <button class="btn" onclick="toggleFloorplanPanel()" style="padding:2px 8px;">Collapse</button>
+      </div>
+      <input type="file" id="fp-file-input" accept="image/*,.tif,.tiff,.pdf,.svg,.pgw,.pnw,.jgw,.tfw,.aux.xml,.xml" multiple style="display:none;" onchange="onFloorplanFileSelected(event)" />
+    </div>
+    <div id="floorplan-container" oncontextmenu="return false">
+      <canvas id="floorplan-canvas"></canvas>
+      <div id="fp-zoom-info"></div>
+    </div>
+  </div>
+  <div id="map-panel">
+    <button id="panel-toggle" style="display:none;" onclick="toggleFloorplanPanel()">Show Floorplan</button>
+    <div id="map-search">
+      <div id="map-search-row">
+        <input type="text" id="search-input" placeholder="Search for a place..." autocomplete="off" />
+        <button onclick="searchPlace(true)">Go</button>
+      </div>
+      <div id="map-search-results"></div>
+    </div>
+    <div id="map"></div>
+  </div>
+</div>
+
+<!-- Stats -->
+<div id="stats">
+  <div class="stat-group">
+    <div class="stat-color" style="background:#e94560;"></div>
+    <span class="stat-label">Indoor Trunk:</span>
+    <span class="stat-value" id="stat-indoor-trunk">0 ft</span>
+  </div>
+  <div class="stat-group">
+    <div class="stat-color" style="background:#2ecc71;"></div>
+    <span class="stat-label">Outdoor:</span>
+    <span class="stat-value" id="stat-outdoor">0 ft</span>
+  </div>
+  <div class="stat-group">
+    <div class="stat-color" style="background:#3498db;"></div>
+    <span class="stat-label">Branch:</span>
+    <span class="stat-value" id="stat-branch">0 ft</span>
+  </div>
+  <div class="stat-group">
+    <div class="stat-color" style="background:#f39c12;"></div>
+    <span class="stat-label">Link:</span>
+    <span class="stat-value" id="stat-link">0 ft</span>
+  </div>
+  <div class="stat-group">
+    <div class="stat-color" style="background:#ff00aa;"></div>
+    <span class="stat-label">QR Codes:</span>
+    <span class="stat-value" id="stat-qr">0</span>
+  </div>
+  <div class="stat-group">
+    <div class="stat-color" style="background:#9b59b6;"></div>
+    <span class="stat-label">Rooms:</span>
+    <span class="stat-value" id="stat-rooms">0</span>
+  </div>
+  <div class="stat-group total">
+    <span class="stat-label">TOTAL:</span>
+    <span class="stat-value" id="stat-total">0 ft</span>
+  </div>
+</div>
+
+<div id="status-bar">Step 1: Navigate to your building on the map, then click 4 points on the floorplan.</div>
+
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<script src="https://unpkg.com/jspdf@2.5.2/dist/jspdf.umd.min.js"></script>
+<script src="https://unpkg.com/geotiff@2.1.3/dist-browser/geotiff.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/proj4@2.11.0/dist/proj4.js"></script>
+
+<script>
+// ============================================================
+// BASEMAPS
+// ============================================================
+const basemaps = {
+  'carto-light': {
+    tiles: ['https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}@2x.png'],
+    attribution: '&copy; CARTO &copy; OSM'
+  },
+  'carto-dark': {
+    tiles: ['https://basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png'],
+    attribution: '&copy; CARTO &copy; OSM'
+  },
+  'osm': {
+    tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
+    attribution: '&copy; OpenStreetMap'
+  },
+  'esri-sat': {
+    tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'],
+    attribution: '&copy; Esri, Maxar, Earthstar Geographics'
+  }
+};
+
+function makeStyle(key) {
+  const bm = basemaps[key];
+  return {
+    version: 8,
+    glyphs: 'https://fonts.openmaptiles.org/{fontstack}/{range}.pbf',
+    sources: { 'basemap': { type: 'raster', tiles: bm.tiles, tileSize: 256, attribution: bm.attribution, maxzoom: 19 } },
+    layers: [{ id: 'basemap', type: 'raster', source: 'basemap' }]
+  };
+}
+
+// ============================================================
+// STATE
+// ============================================================
+let map = null;
+let mode = null;
+let activeSegType = null;
+let workflowStep = 1;
+
+const fpPoints = [], mapPoints = [];
+let georefDone = false;
+let floorplanImg = null;
+let fpNaturalW = 0, fpNaturalH = 0, fpDisplayW = 0, fpDisplayH = 0;
+
+const segments = {
+  'indoor-trunk': { color: '#e94560', lines: [] },
+  'outdoor':      { color: '#2ecc71', lines: [] },
+  'branch':       { color: '#3498db', lines: [] },
+  'link':         { color: '#f39c12', lines: [] }
+};
+let currentLine = null;
+let drawHistory = [];
+const segmentStyles = {
+  'indoor-trunk': { color: '#e94560', width: 4, dash: null },
+  'outdoor':      { color: '#2ecc71', width: 4, dash: null },
+  'branch':       { color: '#3498db', width: 3, dash: [6, 4] },
+  'link':         { color: '#f39c12', width: 2, dash: [2, 4] }
+};
+
+const qrPoints = [];
+const roomMarkers = [];
+
+// ============================================================
+// PERPENDICULAR SNAP HELPER
+// ============================================================
+// Given points P1, P2 and a raw click C, project C onto the line
+// through P2 that is perpendicular to the P1→P2 direction.
+function snapPerpendicular(p1, p2, click) {
+  const dx = p2[0] - p1[0], dy = p2[1] - p1[1];
+  // Perpendicular direction (rotated 90°)
+  const nx = -dy, ny = dx;
+  const len = Math.sqrt(nx * nx + ny * ny);
+  if (len < 1e-12) return click; // degenerate
+  const ux = nx / len, uy = ny / len;
+  // Project click onto the perp line through p2
+  const vx = click[0] - p2[0], vy = click[1] - p2[1];
+  const t = vx * ux + vy * uy;
+  return [p2[0] + t * ux, p2[1] + t * uy];
+}
+
+// Snap for point 4: project onto perp line through P1
+function snapPerpendicularP1(p1, p2, click) {
+  const dx = p2[0] - p1[0], dy = p2[1] - p1[1];
+  const nx = -dy, ny = dx;
+  const len = Math.sqrt(nx * nx + ny * ny);
+  if (len < 1e-12) return click;
+  const ux = nx / len, uy = ny / len;
+  const vx = click[0] - p1[0], vy = click[1] - p1[1];
+  const t = vx * ux + vy * uy;
+  return [p1[0] + t * ux, p1[1] + t * uy];
+}
+
+// ============================================================
+// FLOORPLAN — with zoom/pan and file picker
+// ============================================================
+const canvas = document.getElementById('floorplan-canvas');
+const ctx = canvas.getContext('2d');
+const fpContainer = document.getElementById('floorplan-container');
+
+// Zoom/pan state
+let fpZoom = 1;
+let fpPanX = 0, fpPanY = 0;
+let fpDragging = false;
+let fpDragStartX = 0, fpDragStartY = 0;
+let fpDragPanStartX = 0, fpDragPanStartY = 0;
+let floorplanDataUrl = null; // for georef overlay after file load
+
+async function onFloorplanFileSelected(e) {
+  const files = Array.from(e.target.files);
+  if (!files.length) return;
+
+  // Categorize files
+  let imageFile = null, worldFile = null, auxXmlFile = null, tiffFile = null;
+
+  for (const f of files) {
+    const name = f.name.toLowerCase();
+    if (name.endsWith('.tif') || name.endsWith('.tiff')) {
+      tiffFile = f;
+    } else if (name.endsWith('.pgw') || name.endsWith('.pnw') || name.endsWith('.jgw') || name.endsWith('.tfw') || name.endsWith('.bpw')) {
+      worldFile = f;
+    } else if (name.endsWith('.aux.xml') || (name.endsWith('.xml') && name.includes('aux'))) {
+      auxXmlFile = f;
+    } else if (f.type.startsWith('image/') || name.endsWith('.png') || name.endsWith('.jpg') || name.endsWith('.jpeg') || name.endsWith('.bmp')) {
+      imageFile = f;
+    }
+  }
+
+  // Handle GeoTIFF
+  if (tiffFile) {
+    setStatus('Loading GeoTIFF...');
+    try {
+      await loadGeoTIFF(tiffFile);
+      return;
+    } catch (err) {
+      setStatus('GeoTIFF error: ' + err.message);
+      console.error(err);
+      return;
+    }
+  }
+
+  // Handle regular image
+  if (!imageFile) {
+    // Maybe user only selected sidecar files — check if we already have an image
+    if (!floorplanImg) { setStatus('No image file found. Select an image.'); return; }
+  }
+
+  // Load the image
+  if (imageFile) {
+    await loadImageFile(imageFile);
+  }
+
+  // Check for georef sidecar files
+  let geoTransform = null;
+  let srsWkt = null;
+
+  // Parse aux.xml first to get CRS (and possibly GeoTransform)
+  if (auxXmlFile) {
+    const aux = await parseAuxXml(auxXmlFile);
+    if (aux) {
+      srsWkt = aux.srsWkt;
+      geoTransform = aux.transform;
+    }
+  }
+
+  // World file takes precedence for transform if present (PGW is the typical source)
+  if (worldFile) {
+    const wf = await parseWorldFile(worldFile);
+    if (wf) geoTransform = wf;
+  }
+
+  if (geoTransform && floorplanImg) {
+    const crsName = srsWkt ? registerProjFromWkt(srsWkt) : null;
+    if (crsName && crsName !== 'EPSG:4326') {
+      setStatus(`Georeferencing from ${crsName} → WGS84...`);
+    } else {
+      setStatus('Auto-georeferencing...');
+    }
+    applyGeoTransform(geoTransform, crsName);
+  }
+}
+
+function loadImageFile(file) {
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      const dataUrl = ev.target.result;
+      floorplanDataUrl = dataUrl;
+      floorplanImg = new Image();
+      floorplanImg.onload = () => {
+        fpNaturalW = floorplanImg.naturalWidth;
+        fpNaturalH = floorplanImg.naturalHeight;
+        fpZoom = 1; fpPanX = 0; fpPanY = 0;
+        resizeFloorplan();
+        setStatus('Floorplan loaded. Place georef points or load a world file.');
+        resolve();
+      };
+      floorplanImg.src = dataUrl;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+// ============================================================
+// WORLD FILE PARSER (.pgw, .pnw, .jgw, .tfw, .bpw)
+// Format: 6 lines — A (xScale), D (rotY), B (rotX), E (yScale), C (xOrigin), F (yOrigin)
+// ============================================================
+function parseWorldFile(file) {
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      const lines = ev.target.result.trim().split(/\r?\n/).map(l => parseFloat(l.trim()));
+      if (lines.length >= 6 && lines.every(n => !isNaN(n))) {
+        resolve({ xScale: lines[0], rotY: lines[1], rotX: lines[2], yScale: lines[3], xOrigin: lines[4], yOrigin: lines[5] });
+      } else {
+        setStatus('Invalid world file format.');
+        resolve(null);
+      }
+    };
+    reader.readAsText(file);
+  });
+}
+
+// ============================================================
+// .aux.xml PARSER — looks for <GeoTransform> element
+// GeoTransform format: "C, A, B, F, D, E" (xOrigin, xScale, rotX, yOrigin, rotY, yScale)
+// ============================================================
+function parseAuxXml(file) {
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      try {
+        const parser = new DOMParser();
+        const doc = parser.parseFromString(ev.target.result, 'text/xml');
+
+        // Extract SRS (WKT) if present — always try
+        let srsWkt = null;
+        const srsEl = doc.querySelector('SRS');
+        if (srsEl) srsWkt = srsEl.textContent.trim();
+
+        // Try <GeoTransform> (GDAL/ESRI style)
+        const gtEl = doc.querySelector('GeoTransform');
+        if (gtEl) {
+          const vals = gtEl.textContent.trim().split(/[,\s]+/).map(Number);
+          if (vals.length >= 6) {
+            resolve({ transform: { xOrigin: vals[0], xScale: vals[1], rotX: vals[2], yOrigin: vals[3], rotY: vals[4], yScale: vals[5] }, srsWkt });
+            return;
+          }
+        }
+        // Try <WLD> element (some ESRI variants)
+        const wldEl = doc.querySelector('WLD');
+        if (wldEl) {
+          const lines = wldEl.textContent.trim().split(/\r?\n/).map(l => parseFloat(l.trim()));
+          if (lines.length >= 6) {
+            resolve({ transform: { xScale: lines[0], rotY: lines[1], rotX: lines[2], yScale: lines[3], xOrigin: lines[4], yOrigin: lines[5] }, srsWkt });
+            return;
+          }
+        }
+
+        // No geotransform, but maybe srs-only aux for an accompanying PGW
+        if (srsWkt) { resolve({ transform: null, srsWkt }); return; }
+
+        setStatus('.aux.xml found but no georef info detected.');
+        resolve(null);
+      } catch (err) {
+        resolve(null);
+      }
+    };
+    reader.readAsText(file);
+  });
+}
+
+// ============================================================
+// CRS / REPROJECTION HELPERS (proj4js)
+// ============================================================
+function registerProjFromWkt(wkt) {
+  // Returns a proj4 def name we can use in proj4() calls
+  if (!wkt || typeof proj4 === 'undefined') return null;
+
+  // Try to extract the outer AUTHORITY EPSG code (last one in the WKT)
+  const matches = [...wkt.matchAll(/AUTHORITY\["EPSG","(\d+)"\]/g)];
+  if (matches.length) {
+    const code = matches[matches.length - 1][1];
+    const name = 'EPSG:' + code;
+    try {
+      if (!proj4.defs(name)) {
+        // Register using the full WKT — proj4 can parse WKT1 strings
+        proj4.defs(name, wkt);
+      }
+      return name;
+    } catch (e) { /* fall through to WKT-only path */ }
+  }
+
+  // No EPSG code — register under a synthetic name using the WKT
+  try {
+    const name = 'custom-' + Math.random().toString(36).slice(2, 10);
+    proj4.defs(name, wkt);
+    return name;
+  } catch (e) {
+    return null;
+  }
+}
+
+function reprojectToWgs84(coords, srcCrs) {
+  // coords: [x, y] in srcCrs; returns [lng, lat]
+  if (!srcCrs || srcCrs === 'EPSG:4326') return coords;
+  try {
+    return proj4(srcCrs, 'EPSG:4326', coords);
+  } catch (e) {
+    console.warn('Reprojection failed:', e);
+    return coords;
+  }
+}
+
+// ============================================================
+// GeoTIFF LOADER — reads image + embedded georef
+// ============================================================
+async function loadGeoTIFF(file) {
+  if (typeof GeoTIFF === 'undefined') {
+    setStatus('GeoTIFF library not loaded. Check connection and refresh.');
+    return;
+  }
+
+  const arrayBuffer = await file.arrayBuffer();
+  const tiff = await GeoTIFF.fromArrayBuffer(arrayBuffer);
+  const image = await tiff.getImage();
+  const width = image.getWidth();
+  const height = image.getHeight();
+
+  // Read raster data and render to canvas
+  setStatus('Rendering TIFF...');
+  const rasters = await image.readRasters();
+  const renderCanvas = document.createElement('canvas');
+  renderCanvas.width = width;
+  renderCanvas.height = height;
+  const rCtx = renderCanvas.getContext('2d');
+  const imgData = rCtx.createImageData(width, height);
+  const data = imgData.data;
+  const numBands = rasters.length;
+
+  for (let i = 0; i < width * height; i++) {
+    if (numBands >= 3) {
+      data[i * 4] = rasters[0][i];     // R
+      data[i * 4 + 1] = rasters[1][i]; // G
+      data[i * 4 + 2] = rasters[2][i]; // B
+      data[i * 4 + 3] = numBands >= 4 ? rasters[3][i] : 255; // A
+    } else {
+      // Grayscale
+      const v = rasters[0][i];
+      data[i * 4] = v; data[i * 4 + 1] = v; data[i * 4 + 2] = v; data[i * 4 + 3] = 255;
+    }
+  }
+  rCtx.putImageData(imgData, 0, 0);
+
+  // Convert to data URL and load as floorplan
+  const dataUrl = renderCanvas.toDataURL('image/png');
+  floorplanDataUrl = dataUrl;
+  floorplanImg = new Image();
+  floorplanImg.onload = () => {
+    fpNaturalW = width;
+    fpNaturalH = height;
+    fpZoom = 1; fpPanX = 0; fpPanY = 0;
+    resizeFloorplan();
+  };
+  floorplanImg.src = dataUrl;
+
+  // Extract georef info from TIFF
+  let geoTransform = null;
+  let tiffCrs = null;
+  try {
+    const fd = image.getFileDirectory();
+    const tiePoints = fd.ModelTiepoint;
+    const pixelScale = fd.ModelPixelScale;
+    const modelTransform = fd.ModelTransformation;
+
+    if (modelTransform && modelTransform.length >= 16) {
+      geoTransform = {
+        xScale: modelTransform[0], rotX: modelTransform[1],
+        xOrigin: modelTransform[3],
+        rotY: modelTransform[4], yScale: modelTransform[5],
+        yOrigin: modelTransform[7]
+      };
+    } else if (tiePoints && pixelScale) {
+      const i = tiePoints[0], j = tiePoints[1];
+      const x = tiePoints[3], y = tiePoints[4];
+      geoTransform = {
+        xScale: pixelScale[0],
+        yScale: -pixelScale[1],
+        rotX: 0, rotY: 0,
+        xOrigin: x - i * pixelScale[0],
+        yOrigin: y + j * pixelScale[1]
+      };
+    }
+
+    // Try to get the CRS from GeoKeys
+    try {
+      const gk = image.getGeoKeys();
+      const epsg = gk && (gk.ProjectedCSTypeGeoKey || gk.GeographicTypeGeoKey);
+      if (epsg) {
+        const name = 'EPSG:' + epsg;
+        if (typeof proj4 !== 'undefined') {
+          if (!proj4.defs(name)) {
+            // Try to fetch definition from epsg.io — synchronous not possible, skip if missing
+            console.warn(`proj4 definition for ${name} not registered. Reprojection may fail.`);
+          }
+        }
+        tiffCrs = name;
+      }
+    } catch (e) { /* geokeys not available */ }
+  } catch (err) {
+    console.warn('Could not read GeoTIFF geo info:', err);
+  }
+
+  if (geoTransform) {
+    setStatus('GeoTIFF loaded with georef info — auto-georeferencing...');
+    setTimeout(() => applyGeoTransform(geoTransform, tiffCrs), 200);
+  } else {
+    setStatus('GeoTIFF loaded (no georef found). Place control points manually.');
+  }
+}
+
+// ============================================================
+// APPLY GEO TRANSFORM — skip manual georef step
+// GeoTransform: {xScale, rotY, rotX, yScale, xOrigin, yOrigin}
+// map_x = xOrigin + col * xScale + row * rotX
+// map_y = yOrigin + col * rotY  + row * yScale
+// ============================================================
+function applyGeoTransform(gt, srcCrs) {
+  if (!floorplanImg || !fpNaturalW || !map) {
+    setStatus('Map or image not ready. Try again.');
+    return;
+  }
+
+  const W = fpNaturalW, H = fpNaturalH;
+
+  // Compute corner coordinates in the SOURCE CRS — MapLibre expects [TL, TR, BR, BL]
+  let topLeft     = [gt.xOrigin,                                  gt.yOrigin];
+  let topRight    = [gt.xOrigin + W * gt.xScale + 0 * gt.rotX,   gt.yOrigin + W * gt.rotY  + 0 * gt.yScale];
+  let bottomRight = [gt.xOrigin + W * gt.xScale + H * gt.rotX,   gt.yOrigin + W * gt.rotY  + H * gt.yScale];
+  let bottomLeft  = [gt.xOrigin + 0 * gt.xScale + H * gt.rotX,   gt.yOrigin + 0 * gt.rotY  + H * gt.yScale];
+
+  // If source CRS is projected, reproject each corner to WGS84
+  if (srcCrs && srcCrs !== 'EPSG:4326') {
+    topLeft     = reprojectToWgs84(topLeft, srcCrs);
+    topRight    = reprojectToWgs84(topRight, srcCrs);
+    bottomRight = reprojectToWgs84(bottomRight, srcCrs);
+    bottomLeft  = reprojectToWgs84(bottomLeft, srcCrs);
+  }
+
+  const mapCorners = [topLeft, topRight, bottomRight, bottomLeft];
+
+  const allLngs = mapCorners.map(c => c[0]);
+  const allLats = mapCorners.map(c => c[1]);
+  if (allLngs.some(v => Math.abs(v) > 180) || allLats.some(v => Math.abs(v) > 90)) {
+    setStatus('Georef coordinates still out of WGS84 range. CRS may be missing or unknown — manual georef needed.');
+    return;
+  }
+
+  if (map.getSource('floorplan-overlay')) { map.removeLayer('floorplan-overlay'); map.removeSource('floorplan-overlay'); }
+  map.addSource('floorplan-overlay', { type: 'image', url: floorplanDataUrl || 'floorplan.png', coordinates: mapCorners });
+  const firstSeg = Object.keys(segments).map(t => `segments-${t}`).find(id => map.getLayer(id));
+  map.addLayer({ id: 'floorplan-overlay', type: 'raster', source: 'floorplan-overlay', paint: { 'raster-opacity': 0.7 } }, firstSeg);
+
+  georefDone = true;
+  map.fitBounds([[Math.min(...allLngs), Math.min(...allLats)], [Math.max(...allLngs), Math.max(...allLats)]], { padding: 50 });
+
+  if (!panelCollapsed) toggleFloorplanPanel();
+  advanceToStep(2);
+  const crsInfo = srcCrs && srcCrs !== 'EPSG:4326' ? ` (reprojected from ${srcCrs})` : '';
+  setStatus(`Auto-georeferenced from file metadata${crsInfo}! Proceeding to Step 2.`);
+}
+
+function loadFloorplan() {
+  floorplanImg = new Image();
+  floorplanImg.onload = () => {
+    fpNaturalW = floorplanImg.naturalWidth;
+    fpNaturalH = floorplanImg.naturalHeight;
+    floorplanDataUrl = floorplanImg.src;
+    resizeFloorplan();
+  };
+  floorplanImg.onerror = () => {
+    // No default floorplan — user will load one
+    setStatus('Step 1: Click "Load Image" to select a floorplan, then place georef points.');
+  };
+  floorplanImg.src = 'floorplan.png';
+}
+
+function resizeFloorplan() {
+  if (!floorplanImg || !fpNaturalW) return;
+  const cw = fpContainer.clientWidth;
+  const ch = fpContainer.clientHeight;
+  if (cw === 0 || ch === 0) return;
+  canvas.width = cw;
+  canvas.height = ch;
+  drawFloorplan();
+}
+
+function getFloorplanTransform() {
+  // Base scale to fit image in container
+  const cw = canvas.width, ch = canvas.height;
+  const baseScale = Math.min(cw / fpNaturalW, ch / fpNaturalH);
+  const scale = baseScale * fpZoom;
+  const w = fpNaturalW * scale;
+  const h = fpNaturalH * scale;
+  const ox = (cw - w) / 2 + fpPanX;
+  const oy = (ch - h) / 2 + fpPanY;
+  return { ox, oy, w, h, scale };
+}
+
+function drawFloorplan() {
+  if (!floorplanImg || !fpNaturalW) return;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  const { ox, oy, w, h } = getFloorplanTransform();
+
+  ctx.drawImage(floorplanImg, ox, oy, w, h);
+
+  // Draw georef points
+  fpPoints.forEach((p, i) => {
+    const sx = ox + (p.x / fpNaturalW) * w;
+    const sy = oy + (p.y / fpNaturalH) * h;
+    ctx.beginPath(); ctx.arc(sx, sy, 8, 0, Math.PI * 2);
+    ctx.fillStyle = '#e94560'; ctx.fill();
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke();
+    ctx.fillStyle = '#fff'; ctx.font = 'bold 10px Noto Sans, sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(String(i + 1), sx, sy);
+  });
+
+  // Update zoom display
+  document.getElementById('fp-zoom-info').textContent = `${Math.round(fpZoom * 100)}%`;
+}
+
+// Mouse wheel zoom on floorplan
+fpContainer.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  const delta = e.deltaY > 0 ? 0.9 : 1.1;
+  const newZoom = Math.max(0.2, Math.min(10, fpZoom * delta));
+
+  // Zoom towards cursor position
+  const rect = canvas.getBoundingClientRect();
+  const mx = e.clientX - rect.left;
+  const my = e.clientY - rect.top;
+
+  // Adjust pan so the point under cursor stays fixed
+  fpPanX = mx - (mx - fpPanX) * (newZoom / fpZoom);
+  fpPanY = my - (my - fpPanY) * (newZoom / fpZoom);
+  fpZoom = newZoom;
+  drawFloorplan();
+}, { passive: false });
+
+// Interaction: quick click = place point, long press + drag = pan
+// Threshold: if mouse moves > 4px before mouseup, it's a drag not a click
+const FP_DRAG_THRESHOLD = 4;
+let fpMouseDownTime = 0;
+let fpMouseMoved = false;
+
+fpContainer.addEventListener('mousedown', (e) => {
+  if (e.button === 1 || e.button === 2) {
+    // Middle/right always pan
+    fpDragging = true;
+    fpDragStartX = e.clientX; fpDragStartY = e.clientY;
+    fpDragPanStartX = fpPanX; fpDragPanStartY = fpPanY;
+    fpContainer.classList.add('grabbing');
+    e.preventDefault();
+    return;
+  }
+  if (e.button !== 0) return;
+  // Left button — start tracking for click vs drag
+  fpMouseDownTime = Date.now();
+  fpMouseMoved = false;
+  fpDragStartX = e.clientX; fpDragStartY = e.clientY;
+  fpDragPanStartX = fpPanX; fpDragPanStartY = fpPanY;
+  fpDragging = false;
+});
+
+fpContainer.addEventListener('contextmenu', (e) => e.preventDefault());
+
+window.addEventListener('mousemove', (e) => {
+  if (fpDragging) {
+    // Already in drag mode
+    fpPanX = fpDragPanStartX + (e.clientX - fpDragStartX);
+    fpPanY = fpDragPanStartY + (e.clientY - fpDragStartY);
+    drawFloorplan();
+    return;
+  }
+  // Check if left button is held and moved enough to start a drag
+  if (e.buttons & 1) {
+    const dx = e.clientX - fpDragStartX;
+    const dy = e.clientY - fpDragStartY;
+    if (Math.abs(dx) > FP_DRAG_THRESHOLD || Math.abs(dy) > FP_DRAG_THRESHOLD) {
+      fpDragging = true;
+      fpMouseMoved = true;
+      fpContainer.classList.add('grabbing');
+      // Start panning from original position
+      fpPanX = fpDragPanStartX + dx;
+      fpPanY = fpDragPanStartY + dy;
+      drawFloorplan();
+    }
+  }
+});
+
+window.addEventListener('mouseup', (e) => {
+  const wasDragging = fpDragging || fpMouseMoved;
+  fpDragging = false;
+  fpContainer.classList.remove('grabbing');
+
+  // If left button released without meaningful drag — treat as click (place point)
+  if (e.button === 0 && !wasDragging) {
+    onFloorplanClick(e);
+  }
+});
+
+window.addEventListener('resize', () => { resizeFloorplan(); });
+loadFloorplan();
+
+// ============================================================
+// FLOORPLAN PANEL COLLAPSE
+// ============================================================
+let panelCollapsed = false;
+
+function toggleFloorplanPanel() {
+  panelCollapsed = !panelCollapsed;
+  const panel = document.getElementById('floorplan-panel');
+  const toggle = document.getElementById('panel-toggle');
+  panel.classList.toggle('collapsed', panelCollapsed);
+  toggle.style.display = panelCollapsed ? 'block' : 'none';
+
+  // After transition, resize map
+  setTimeout(() => {
+    if (map) map.resize();
+    if (!panelCollapsed) resizeFloorplan();
+  }, 450);
+}
+
+// ============================================================
+// MAP
+// ============================================================
+function initMap() {
+  if (map) { map.remove(); map = null; }
+
+  map = new maplibregl.Map({
+    container: 'map',
+    style: makeStyle('carto-light'),
+    center: [-98.5795, 39.8283],
+    zoom: 4,
+    preserveDrawingBuffer: true  // needed for PDF export
+  });
+
+  map.addControl(new maplibregl.NavigationControl(), 'top-right');
+  map.on('load', onMapLoad);
+  map.on('click', onMapClick);
+  map.on('mousemove', onMapMouseMove);
+  map.on('contextmenu', onMapRightClick);
+}
+
+function changeBasemap() {
+  const key = document.getElementById('basemap-select').value;
+  if (!map) return;
+  const center = map.getCenter();
+  const zoom = map.getZoom();
+  rebuildMap(key, center, zoom);
+}
+
+function rebuildMap(basemapKey, center, zoom) {
+  const savedGeorefDone = georefDone;
+  let savedOverlayCoords = null;
+  try { savedOverlayCoords = georefDone ? map.getSource('floorplan-overlay')?.coordinates : null; } catch(e) {}
+
+  map.remove();
+  map = new maplibregl.Map({
+    container: 'map',
+    style: makeStyle(basemapKey),
+    center: center,
+    zoom: zoom,
+    preserveDrawingBuffer: true
+  });
+  map.addControl(new maplibregl.NavigationControl(), 'top-right');
+  map.on('load', () => {
+    onMapLoad();
+    if (savedGeorefDone && savedOverlayCoords) {
+      map.addSource('floorplan-overlay', { type: 'image', url: 'floorplan.png', coordinates: savedOverlayCoords });
+      const firstSeg = Object.keys(segments).map(t => `segments-${t}`).find(id => map.getLayer(id));
+      map.addLayer({ id: 'floorplan-overlay', type: 'raster', source: 'floorplan-overlay', paint: { 'raster-opacity': 0.7 } }, firstSeg);
+    }
+    for (const type of Object.keys(segments)) updateSegmentLayer(type);
+    updateQRLayer(); updateRoomMarkers(); updateCursor();
+  });
+  map.on('click', onMapClick);
+  map.on('mousemove', onMapMouseMove);
+  map.on('contextmenu', onMapRightClick);
+}
+
+function onMapLoad() {
+  for (const [type] of Object.entries(segments)) {
+    map.addSource(`segments-${type}`, { type: 'geojson', data: makeSegmentGeoJSON(type) });
+    const s = segmentStyles[type];
+    const def = {
+      id: `segments-${type}`, type: 'line', source: `segments-${type}`,
+      paint: { 'line-color': s.color, 'line-width': s.width, 'line-opacity': 0.9 },
+      layout: { 'line-cap': 'round', 'line-join': 'round' }
+    };
+    if (s.dash) def.paint['line-dasharray'] = s.dash;
+    map.addLayer(def);
+  }
+
+  map.addSource('current-line', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+  map.addLayer({
+    id: 'current-line', type: 'line', source: 'current-line',
+    paint: { 'line-color': '#fff', 'line-width': 3, 'line-opacity': 0.7, 'line-dasharray': [4, 3] },
+    layout: { 'line-cap': 'round', 'line-join': 'round' }
+  });
+
+  map.addSource('current-vertices', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+  map.addLayer({
+    id: 'current-vertices', type: 'circle', source: 'current-vertices',
+    paint: { 'circle-radius': 5, 'circle-color': '#fff', 'circle-stroke-color': '#e94560', 'circle-stroke-width': 2 }
+  });
+
+  // QR code points — single bright circle marker
+  map.addSource('qr-points', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+  map.addLayer({
+    id: 'qr-points-layer', type: 'circle', source: 'qr-points',
+    paint: {
+      'circle-radius': 12,
+      'circle-color': '#ff00aa',
+      'circle-stroke-color': '#ffffff',
+      'circle-stroke-width': 3,
+      'circle-opacity': 1
+    }
+  });
+  map.addLayer({
+    id: 'qr-labels', type: 'symbol', source: 'qr-points',
+    layout: {
+      'text-field': ['get', 'label'],
+      'text-size': 11,
+      'text-offset': [0, -1.8],
+      'text-allow-overlap': true,
+      'text-ignore-placement': true
+    },
+    paint: { 'text-color': '#ff00aa', 'text-halo-color': '#ffffff', 'text-halo-width': 2 }
+  });
+
+  map.addSource('room-markers', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+  map.addLayer({
+    id: 'room-markers', type: 'circle', source: 'room-markers',
+    paint: { 'circle-radius': 8, 'circle-color': '#9b59b6', 'circle-stroke-color': '#fff', 'circle-stroke-width': 2 }
+  });
+  map.addLayer({
+    id: 'room-labels', type: 'symbol', source: 'room-markers',
+    layout: { 'text-field': ['get', 'label'], 'text-size': 10, 'text-offset': [0, -1.5] },
+    paint: { 'text-color': '#fff', 'text-halo-color': '#000', 'text-halo-width': 1 }
+  });
+
+  map.addSource('georef-map-points', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+  map.addLayer({
+    id: 'georef-map-points', type: 'circle', source: 'georef-map-points',
+    paint: { 'circle-radius': 8, 'circle-color': '#e94560', 'circle-stroke-color': '#fff', 'circle-stroke-width': 2 }
+  });
+  map.addLayer({
+    id: 'georef-map-labels', type: 'symbol', source: 'georef-map-points',
+    layout: { 'text-field': ['get', 'label'], 'text-size': 12, 'text-font': ['Open Sans Bold'], 'text-offset': [0,0] },
+    paint: { 'text-color': '#fff' }
+  });
+
+  updateCursor();
+  setStatus('Step 1: Navigate to your building, then click 4 points on the floorplan (left panel).');
+}
+
+// ============================================================
+// CURSOR
+// ============================================================
+function updateCursor() {
+  const mapEl = document.getElementById('map');
+  const isActive = (mode === 'georef' || mode === 'draw' || mode === 'qr' || mode === 'room');
+  mapEl.classList.toggle('map-crosshair', isActive);
+  fpContainer.classList.toggle('crosshair', mode === 'georef');
+}
+
+// ============================================================
+// STEP POPUP
+// ============================================================
+const stepInfo = {
+  1: { title: 'Step 1: Georeference', desc: 'Click 4 recognizable points on the floorplan (left panel), then click the same 4 locations on the map (right panel) to align the floorplan.' },
+  2: { title: 'Step 2: Place QR Codes', desc: 'Click on the map to drop a marker at each QR code location in the building. Click the next step when finished.' },
+  3: { title: 'Step 3: Draw Indoor Trunk', desc: 'Left-click on the map to draw indoor trunk route segments. Right-click or press Enter to finish each segment.' },
+  4: { title: 'Step 4: Draw Outdoor Route', desc: 'Left-click on the map to draw outdoor route segments. Right-click or press Enter to finish each segment.' }
+};
+
+function showStepPopup(step) {
+  const info = stepInfo[step];
+  if (!info) return;
+  document.getElementById('popup-step-num').textContent = step;
+  document.getElementById('popup-title').textContent = info.title;
+  document.getElementById('popup-desc').textContent = info.desc;
+  document.getElementById('step-popup-overlay').classList.add('visible');
+}
+
+function dismissPopup() {
+  document.getElementById('step-popup-overlay').classList.remove('visible');
+}
+
+// ============================================================
+// WORKFLOW STEPS
+// ============================================================
+function activateStep(step) {
+  workflowStep = step;
+  for (let i = 1; i <= 4; i++) document.getElementById(`step-${i}`).classList.remove('current');
+  document.getElementById(`step-${step}`).classList.add('current');
+  if (currentLine) finishCurrentLine();
+
+  if (step === 1) setMode('georef');
+  else if (step === 2) setMode('qr');
+  else if (step === 3) setMode('draw', 'indoor-trunk');
+  else if (step === 4) setMode('draw', 'outdoor');
+}
+
+function markStepDone(step) {
+  document.getElementById(`step-${step}`).classList.add('done');
+  document.getElementById(`step-${step}`).classList.remove('current');
+}
+
+function advanceToStep(step) {
+  markStepDone(step - 1);
+  activateStep(step);
+  showStepPopup(step);
+}
+
+// ============================================================
+// MODE
+// ============================================================
+function setMode(m, segType) {
+  mode = m;
+  activeSegType = segType || null;
+  document.getElementById('branch-btn').classList.toggle('active', m === 'draw' && segType === 'branch');
+  document.getElementById('link-btn').classList.toggle('active', m === 'draw' && segType === 'link');
+  document.getElementById('room-btn').classList.toggle('active', m === 'room');
+  updateCursor();
+
+  if (m === 'georef') {
+    if (georefDone) setStatus('Georeferencing done. Click Clear All to redo, or move to the next step.');
+    else if (fpPoints.length < 4) setStatus(`Step 1: click point ${fpPoints.length + 1} of 4 on the FLOORPLAN.`);
+    else if (mapPoints.length < 4) setStatus(`Step 1: click point ${mapPoints.length + 1} of 4 on the MAP.`);
+  } else if (m === 'qr') {
+    setStatus('Step 2: click on the map to place QR code markers. Click Step 3 when done.');
+  } else if (m === 'draw') {
+    const label = { 'indoor-trunk':'Indoor Trunk','outdoor':'Outdoor','branch':'Branch','link':'Link' }[segType] || segType;
+    setStatus(`${label}: left-click to add points, right-click/Enter to finish segment.`);
+  } else if (m === 'room') {
+    setStatus('Rooms: click on the map to place room markers.');
+  }
+}
+
+// ============================================================
+// FLOORPLAN CLICK
+// ============================================================
+function onFloorplanClick(e) {
+  if (mode !== 'georef' || fpPoints.length >= 4 || !floorplanImg) return;
+  const rect = canvas.getBoundingClientRect();
+  const cx = e.clientX - rect.left, cy = e.clientY - rect.top;
+  const { ox, oy, w, h } = getFloorplanTransform();
+  let imgX = ((cx - ox) / w) * fpNaturalW;
+  let imgY = ((cy - oy) / h) * fpNaturalH;
+  if (imgX < 0 || imgX > fpNaturalW || imgY < 0 || imgY > fpNaturalH) return;
+
+  // Snap points 3 & 4 to perpendicular of 1→2
+  if (fpPoints.length === 2) {
+    const snapped = snapPerpendicular([fpPoints[0].x, fpPoints[0].y], [fpPoints[1].x, fpPoints[1].y], [imgX, imgY]);
+    imgX = snapped[0]; imgY = snapped[1];
+  } else if (fpPoints.length === 3) {
+    const snapped = snapPerpendicularP1([fpPoints[0].x, fpPoints[0].y], [fpPoints[1].x, fpPoints[1].y], [imgX, imgY]);
+    imgX = snapped[0]; imgY = snapped[1];
+  }
+
+  fpPoints.push({ x: imgX, y: imgY });
+  drawFloorplan();
+  if (fpPoints.length < 4) setStatus(`Step 1: click point ${fpPoints.length + 1} of 4 on the FLOORPLAN.${fpPoints.length >= 3 ? ' (snapped to perpendicular)' : ''}`);
+  else setStatus('Step 1: now click the 4 corresponding points on the MAP. Point 1 of 4.');
+}
+
+// ============================================================
+// MAP CLICKS
+// ============================================================
+function onMapClick(e) {
+  if (!map) return;
+  if (mode === 'georef') onGeorefMapClick(e);
+  else if (mode === 'draw') onDrawMapClick(e);
+  else if (mode === 'qr') onQRMapClick(e);
+  else if (mode === 'room') onRoomMapClick(e);
+}
+
+function onMapMouseMove(e) {
+  if (mode === 'draw' && currentLine && currentLine.coords.length > 0) {
+    const coords = [...currentLine.coords, [e.lngLat.lng, e.lngLat.lat]];
+    map.getSource('current-line').setData({
+      type: 'FeatureCollection',
+      features: [{ type: 'Feature', geometry: { type: 'LineString', coordinates: coords } }]
+    });
+    map.setPaintProperty('current-line', 'line-color', segmentStyles[currentLine.type].color);
+  }
+}
+
+function onMapRightClick(e) {
+  e.preventDefault();
+  if (mode === 'draw' && currentLine) finishCurrentLine();
+}
+
+// ============================================================
+// GEOREFERENCING
+// ============================================================
+function onGeorefMapClick(e) {
+  if (fpPoints.length < 4) { setStatus('Place all 4 points on the floorplan first!'); return; }
+  if (mapPoints.length >= 4) return;
+
+  let lng = e.lngLat.lng, lat = e.lngLat.lat;
+
+  // Snap points 3 & 4 to perpendicular of 1→2
+  if (mapPoints.length === 2) {
+    const snapped = snapPerpendicular(
+      [mapPoints[0].lng, mapPoints[0].lat],
+      [mapPoints[1].lng, mapPoints[1].lat],
+      [lng, lat]
+    );
+    lng = snapped[0]; lat = snapped[1];
+  } else if (mapPoints.length === 3) {
+    const snapped = snapPerpendicularP1(
+      [mapPoints[0].lng, mapPoints[0].lat],
+      [mapPoints[1].lng, mapPoints[1].lat],
+      [lng, lat]
+    );
+    lng = snapped[0]; lat = snapped[1];
+  }
+
+  mapPoints.push({ lng, lat });
+  updateGeorefMapPoints();
+  if (mapPoints.length < 4) setStatus(`Step 1: click point ${mapPoints.length + 1} of 4 on the MAP.${mapPoints.length >= 3 ? ' (snapped to perpendicular)' : ''}`);
+  else applyGeoreference();
+}
+
+function updateGeorefMapPoints() {
+  if (!map || !map.getSource('georef-map-points')) return;
+  map.getSource('georef-map-points').setData({
+    type: 'FeatureCollection',
+    features: mapPoints.map((p, i) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [p.lng, p.lat] }, properties: { label: String(i + 1) } }))
+  });
+}
+
+function applyGeoreference() {
+  const srcPts = fpPoints.map(p => [p.x, p.y]);
+  const dstPts = mapPoints.map(p => [p.lng, p.lat]);
+  const H = computePerspectiveTransform(srcPts, dstPts);
+  if (!H) { setStatus('Error computing transform. Try different points.'); return; }
+
+  const corners = [[0,0],[fpNaturalW,0],[fpNaturalW,fpNaturalH],[0,fpNaturalH]];
+  const mapCorners = corners.map(c => transformPoint(H, c));
+
+  if (map.getSource('floorplan-overlay')) { map.removeLayer('floorplan-overlay'); map.removeSource('floorplan-overlay'); }
+  map.addSource('floorplan-overlay', { type: 'image', url: floorplanDataUrl || 'floorplan.png', coordinates: mapCorners });
+  const firstSeg = Object.keys(segments).map(t => `segments-${t}`).find(id => map.getLayer(id));
+  map.addLayer({ id: 'floorplan-overlay', type: 'raster', source: 'floorplan-overlay', paint: { 'raster-opacity': 0.7 } }, firstSeg);
+
+  georefDone = true;
+  const lngs = mapCorners.map(c => c[0]), lats = mapCorners.map(c => c[1]);
+  map.fitBounds([[Math.min(...lngs), Math.min(...lats)], [Math.max(...lngs), Math.max(...lats)]], { padding: 50 });
+
+  // Collapse floorplan panel and advance
+  if (!panelCollapsed) toggleFloorplanPanel();
+  advanceToStep(2);
+}
+
+function computePerspectiveTransform(src, dst) {
+  const A = [], b = [];
+  for (let i = 0; i < 4; i++) {
+    const [x, y] = src[i], [u, v] = dst[i];
+    A.push([x,y,1,0,0,0,-x*u,-y*u]); b.push(u);
+    A.push([0,0,0,x,y,1,-x*v,-y*v]); b.push(v);
+  }
+  const h = solveLinearSystem(A, b);
+  if (!h) return null;
+  return [[h[0],h[1],h[2]],[h[3],h[4],h[5]],[h[6],h[7],1]];
+}
+
+function transformPoint(H, pt) {
+  const [x, y] = pt;
+  const w = H[2][0]*x + H[2][1]*y + H[2][2];
+  return [(H[0][0]*x + H[0][1]*y + H[0][2])/w, (H[1][0]*x + H[1][1]*y + H[1][2])/w];
+}
+
+function solveLinearSystem(A, b) {
+  const n = b.length;
+  const M = A.map((row, i) => [...row, b[i]]);
+  for (let col = 0; col < n; col++) {
+    let maxVal = Math.abs(M[col][col]), maxRow = col;
+    for (let row = col+1; row < n; row++) { if (Math.abs(M[row][col]) > maxVal) { maxVal = Math.abs(M[row][col]); maxRow = row; } }
+    if (maxVal < 1e-12) return null;
+    [M[col], M[maxRow]] = [M[maxRow], M[col]];
+    for (let row = col+1; row < n; row++) { const f = M[row][col]/M[col][col]; for (let j = col; j <= n; j++) M[row][j] -= f*M[col][j]; }
+  }
+  const x = new Array(n);
+  for (let i = n-1; i >= 0; i--) { x[i] = M[i][n]; for (let j = i+1; j < n; j++) x[i] -= M[i][j]*x[j]; x[i] /= M[i][i]; }
+  return x;
+}
+
+// ============================================================
+// QR CODE POINTS
+// ============================================================
+function onQRMapClick(e) {
+  const id = qrPoints.length + 1;
+  qrPoints.push({ lng: e.lngLat.lng, lat: e.lngLat.lat, label: `QR${id}` });
+  drawHistory.push({ action: 'qr', index: qrPoints.length - 1 });
+  updateQRLayer(); updateStats();
+  setStatus(`QR code #${id} placed. ${qrPoints.length} total. Click Step 3 when done.`);
+}
+
+function updateQRLayer() {
+  if (!map || !map.getSource('qr-points')) return;
+  map.getSource('qr-points').setData({
+    type: 'FeatureCollection',
+    features: qrPoints.map(p => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [p.lng, p.lat] }, properties: { label: p.label } }))
+  });
+  // Force QR layers to the top so nothing hides them
+  if (map.getLayer('qr-points-layer')) map.moveLayer('qr-points-layer');
+  if (map.getLayer('qr-labels')) map.moveLayer('qr-labels');
+  console.log('QR points updated:', qrPoints.length, qrPoints);
+}
+
+// ============================================================
+// DRAWING ROUTES
+// ============================================================
+function onDrawMapClick(e) {
+  if (!activeSegType) return;
+  if (!currentLine) currentLine = { type: activeSegType, coords: [] };
+  currentLine.coords.push([e.lngLat.lng, e.lngLat.lat]);
+  updateCurrentVertices();
+  if (currentLine.coords.length > 1) {
+    map.getSource('current-line').setData({
+      type: 'FeatureCollection',
+      features: [{ type: 'Feature', geometry: { type: 'LineString', coordinates: currentLine.coords } }]
+    });
+    map.setPaintProperty('current-line', 'line-color', segmentStyles[currentLine.type].color);
+  }
+  setStatus(`Drawing ${activeSegType}: ${currentLine.coords.length} point(s). Right-click or Enter to finish.`);
+}
+
+function updateCurrentVertices() {
+  if (!currentLine || !map.getSource('current-vertices')) return;
+  map.getSource('current-vertices').setData({
+    type: 'FeatureCollection',
+    features: currentLine.coords.map(c => ({ type: 'Feature', geometry: { type: 'Point', coordinates: c } }))
+  });
+}
+
+function finishCurrentLine() {
+  if (!currentLine || currentLine.coords.length < 2) { currentLine = null; clearCurrentLineLayers(); return; }
+  segments[currentLine.type].lines.push([...currentLine.coords]);
+  drawHistory.push({ action: 'line', type: currentLine.type, index: segments[currentLine.type].lines.length - 1 });
+  updateSegmentLayer(currentLine.type); updateStats();
+  currentLine = null; clearCurrentLineLayers();
+  setStatus('Segment saved. Click to start a new one.');
+}
+
+function clearCurrentLineLayers() {
+  if (!map) return;
+  if (map.getSource('current-line')) map.getSource('current-line').setData({ type: 'FeatureCollection', features: [] });
+  if (map.getSource('current-vertices')) map.getSource('current-vertices').setData({ type: 'FeatureCollection', features: [] });
+}
+
+function makeSegmentGeoJSON(type) {
+  return {
+    type: 'FeatureCollection',
+    features: segments[type].lines.map(coords => ({ type: 'Feature', geometry: { type: 'LineString', coordinates: coords }, properties: { type } }))
+  };
+}
+
+function updateSegmentLayer(type) {
+  if (!map || !map.getSource(`segments-${type}`)) return;
+  map.getSource(`segments-${type}`).setData(makeSegmentGeoJSON(type));
+}
+
+document.getElementById('map').addEventListener('dblclick', (e) => {
+  if (mode === 'draw' && currentLine) { e.preventDefault(); e.stopPropagation(); finishCurrentLine(); }
+});
+
+// ============================================================
+// ROOM MARKERS
+// ============================================================
+function onRoomMapClick(e) {
+  const id = roomMarkers.length + 1;
+  roomMarkers.push({ lng: e.lngLat.lng, lat: e.lngLat.lat, label: `R${id}` });
+  drawHistory.push({ action: 'room', index: roomMarkers.length - 1 });
+  updateRoomMarkers(); updateStats();
+  setStatus(`Room R${id} placed. ${roomMarkers.length} room(s).`);
+}
+
+function updateRoomMarkers() {
+  if (!map || !map.getSource('room-markers')) return;
+  map.getSource('room-markers').setData({
+    type: 'FeatureCollection',
+    features: roomMarkers.map(m => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [m.lng, m.lat] }, properties: { label: m.label } }))
+  });
+}
+
+// ============================================================
+// DISTANCE / STATS
+// ============================================================
+function haversineDistance(c1, c2) {
+  const R = 20902231, toRad = d => d * Math.PI / 180;
+  const dLat = toRad(c2[1]-c1[1]), dLng = toRad(c2[0]-c1[0]);
+  const a = Math.sin(dLat/2)**2 + Math.cos(toRad(c1[1]))*Math.cos(toRad(c2[1]))*Math.sin(dLng/2)**2;
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+}
+
+function lineLength(coords) { let t=0; for(let i=1;i<coords.length;i++) t+=haversineDistance(coords[i-1],coords[i]); return t; }
+
+function updateStats() {
+  let globalTotal = 0;
+  for (const [type, info] of Object.entries(segments)) {
+    let t = 0; for (const line of info.lines) t += lineLength(line);
+    globalTotal += t;
+    document.getElementById(`stat-${type}`).textContent = formatFeet(t);
+  }
+  document.getElementById('stat-total').textContent = formatFeet(globalTotal);
+  document.getElementById('stat-qr').textContent = String(qrPoints.length);
+  document.getElementById('stat-rooms').textContent = String(roomMarkers.length);
+}
+
+function formatFeet(ft) {
+  if (ft < 1) return '0 ft';
+  if (ft >= 5280) return `${(ft/5280).toFixed(2)} mi (${Math.round(ft).toLocaleString()} ft)`;
+  return `${Math.round(ft).toLocaleString()} ft`;
+}
+
+// ============================================================
+// PDF EXPORT
+// ============================================================
+function exportPDF() {
+  if (!map) { setStatus('Map not loaded.'); return; }
+  if (!window.jspdf) { setStatus('PDF library not loaded. Check your internet connection and refresh.'); return; }
+  setStatus('Generating PDF...');
+
+  try {
+  const mapCanvas = map.getCanvas();
+  const imgData = mapCanvas.toDataURL('image/png');
+
+  const { jsPDF } = window.jspdf;
+  const pdf = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'letter' });
+  const pw = pdf.internal.pageSize.getWidth();
+  const ph = pdf.internal.pageSize.getHeight();
+
+  // Title
+  pdf.setFontSize(16);
+  pdf.setTextColor(40, 40, 40);
+  pdf.text('Walk Route Survey', 20, 30);
+  pdf.setFontSize(9);
+  pdf.setTextColor(120, 120, 120);
+  pdf.text(`Exported: ${new Date().toLocaleString()}`, 20, 44);
+
+  // Map image — fill most of the page
+  const mapY = 55;
+  const mapH = ph - 140;
+  const mapW = pw - 40;
+  const imgAspect = mapCanvas.width / mapCanvas.height;
+  let drawW = mapW, drawH = mapW / imgAspect;
+  if (drawH > mapH) { drawH = mapH; drawW = mapH * imgAspect; }
+  const drawX = 20 + (mapW - drawW) / 2;
+  pdf.addImage(imgData, 'PNG', drawX, mapY, drawW, drawH);
+
+  // Border around map
+  pdf.setDrawColor(180);
+  pdf.rect(drawX, mapY, drawW, drawH);
+
+  // Bounds info
+  const bounds = map.getBounds();
+  const boundsText = `Bounds: SW(${bounds.getSouth().toFixed(6)}, ${bounds.getWest().toFixed(6)})  NE(${bounds.getNorth().toFixed(6)}, ${bounds.getEast().toFixed(6)})  |  Zoom: ${map.getZoom().toFixed(1)}`;
+  pdf.setFontSize(8);
+  pdf.setTextColor(100, 100, 100);
+  pdf.text(boundsText, 20, mapY + drawH + 14);
+
+  // Stats / legend
+  const legendY = mapY + drawH + 28;
+  pdf.setFontSize(10);
+  pdf.setTextColor(40, 40, 40);
+  pdf.text('Legend & Statistics', 20, legendY);
+
+  let lx = 20, ly = legendY + 16;
+  const legendItems = [
+    { label: 'Indoor Trunk', color: [233,69,96], stat: document.getElementById('stat-indoor-trunk').textContent },
+    { label: 'Outdoor', color: [46,204,113], stat: document.getElementById('stat-outdoor').textContent },
+    { label: 'Branch', color: [52,152,219], stat: document.getElementById('stat-branch').textContent },
+    { label: 'Link', color: [243,156,18], stat: document.getElementById('stat-link').textContent },
+    { label: 'QR Codes', color: [0,229,255], stat: `${qrPoints.length} pts` },
+    { label: 'Rooms', color: [155,89,182], stat: `${roomMarkers.length} pts` },
+  ];
+  pdf.setFontSize(8);
+  legendItems.forEach(item => {
+    pdf.setFillColor(...item.color);
+    pdf.rect(lx, ly - 6, 8, 8, 'F');
+    pdf.setTextColor(60, 60, 60);
+    pdf.text(`${item.label}: ${item.stat}`, lx + 12, ly);
+    lx += 120;
+  });
+
+  // Total
+  pdf.setFontSize(9);
+  pdf.setTextColor(40, 40, 40);
+  pdf.text(`Total: ${document.getElementById('stat-total').textContent}`, lx + 10, ly);
+
+  pdf.save('walk-route-survey.pdf');
+  setStatus('PDF exported: walk-route-survey.pdf');
+  } catch (err) { setStatus('PDF export error: ' + err.message); console.error(err); }
+}
+
+// ============================================================
+// ARCGIS ONLINE SYNC — OAuth + manual token fallback
+// ============================================================
+let agolToken = null;
+let agolUsername = null;
+
+function openAgolModal() {
+  document.getElementById('agol-modal-overlay').classList.add('visible');
+  const statusEl = document.getElementById('agol-status');
+  statusEl.textContent = '';
+  statusEl.style.color = '#ffd700';
+
+  // Restore saved portal/clientId from localStorage
+  const savedUrl = localStorage.getItem('agol-portal-url');
+  const savedClientId = localStorage.getItem('agol-client-id');
+  if (savedUrl) document.getElementById('agol-url').value = savedUrl;
+  if (savedClientId) document.getElementById('agol-client-id').value = savedClientId;
+
+  // Update login state display
+  updateAgolAuthUI();
+}
+
+function closeAgolModal() {
+  document.getElementById('agol-modal-overlay').classList.remove('visible');
+}
+
+function updateAgolAuthUI() {
+  const loggedInEl = document.getElementById('agol-logged-in');
+  const loginBtn = document.getElementById('agol-login-btn');
+  if (agolToken && agolUsername) {
+    loggedInEl.style.display = 'block';
+    document.getElementById('agol-username').textContent = agolUsername;
+    loginBtn.textContent = 'Re-login';
+    loginBtn.style.background = '#333';
+    loginBtn.style.borderColor = '#533483';
+  } else {
+    loggedInEl.style.display = 'none';
+    loginBtn.textContent = 'Log in with ArcGIS';
+    loginBtn.style.background = '#0079c1';
+    loginBtn.style.borderColor = '#0079c1';
+  }
+}
+
+function loginToAGOL() {
+  const portalUrl = document.getElementById('agol-url').value.trim().replace(/\/+$/, '');
+  const clientId = document.getElementById('agol-client-id').value.trim();
+  const statusEl = document.getElementById('agol-status');
+
+  if (!portalUrl) { statusEl.textContent = 'Enter your portal URL first.'; return; }
+  if (!clientId) { statusEl.textContent = 'Enter your Client ID. Get one from AGOL > Settings > Developer > New App.'; return; }
+
+  // Save for next time
+  localStorage.setItem('agol-portal-url', portalUrl);
+  localStorage.setItem('agol-client-id', clientId);
+
+  // Build OAuth authorize URL
+  const redirectUri = window.location.origin + window.location.pathname.replace(/\/[^/]*$/, '/oauth-callback.html');
+  const authUrl = `${portalUrl}/sharing/rest/oauth2/authorize?` + new URLSearchParams({
+    client_id: clientId,
+    response_type: 'token',
+    redirect_uri: redirectUri,
+    expiration: 120  // 2 hours
+  }).toString();
+
+  statusEl.textContent = 'Opening login window...';
+
+  // Open popup
+  const w = 600, h = 600;
+  const left = window.screenX + (window.innerWidth - w) / 2;
+  const top = window.screenY + (window.innerHeight - h) / 2;
+  const popup = window.open(authUrl, 'agol-oauth', `width=${w},height=${h},left=${left},top=${top}`);
+
+  if (!popup) {
+    statusEl.textContent = 'Popup blocked! Allow popups for this site and try again.';
+    return;
+  }
+
+  // Poll for popup close in case user cancels
+  const pollTimer = setInterval(() => {
+    if (popup.closed) {
+      clearInterval(pollTimer);
+      if (!agolToken) statusEl.textContent = 'Login cancelled or popup closed.';
+    }
+  }, 500);
+}
+
+// Listen for token from OAuth callback popup
+window.addEventListener('message', async (e) => {
+  if (e.origin !== window.location.origin) return;
+  if (e.data && e.data.type === 'agol-oauth-token') {
+    agolToken = e.data.token;
+    const statusEl = document.getElementById('agol-status');
+    const portalUrl = document.getElementById('agol-url').value.trim().replace(/\/+$/, '');
+
+    try {
+      statusEl.textContent = 'Verifying login...';
+      const res = await fetch(`${portalUrl}/sharing/rest/community/self?f=json&token=${agolToken}`);
+      const data = await res.json();
+      if (data.error) throw new Error(data.error.message);
+      agolUsername = data.username;
+      statusEl.textContent = `Logged in as ${agolUsername}. Ready to sync!`;
+      statusEl.style.color = '#2ecc71';
+      updateAgolAuthUI();
+    } catch (err) {
+      agolToken = null;
+      statusEl.textContent = `Login verification failed: ${err.message}`;
+      statusEl.style.color = '#e94560';
+    }
+  }
+});
+
+function getAgolToken() {
+  // Prefer OAuth token, fall back to manual
+  const manual = document.getElementById('agol-token').value.trim();
+  return agolToken || manual || null;
+}
+
+function buildFeatureCollection() {
+  const features = [];
+  for (const [type, info] of Object.entries(segments)) {
+    info.lines.forEach(coords => {
+      features.push({
+        type: 'Feature',
+        geometry: { type: 'LineString', coordinates: coords },
+        properties: { layer: type, segment_type: type, length_ft: Math.round(lineLength(coords)) }
+      });
+    });
+  }
+  qrPoints.forEach(p => {
+    features.push({
+      type: 'Feature',
+      geometry: { type: 'Point', coordinates: [p.lng, p.lat] },
+      properties: { layer: 'qr-code', label: p.label }
+    });
+  });
+  roomMarkers.forEach(m => {
+    features.push({
+      type: 'Feature',
+      geometry: { type: 'Point', coordinates: [m.lng, m.lat] },
+      properties: { layer: 'room', label: m.label }
+    });
+  });
+  return { type: 'FeatureCollection', features };
+}
+
+function geoJSONToEsriFeatures(geojson) {
+  return geojson.features.map(f => {
+    const esriFeature = { attributes: { ...f.properties } };
+    if (f.geometry.type === 'Point') {
+      esriFeature.geometry = { x: f.geometry.coordinates[0], y: f.geometry.coordinates[1], spatialReference: { wkid: 4326 } };
+    } else if (f.geometry.type === 'LineString') {
+      esriFeature.geometry = { paths: [f.geometry.coordinates], spatialReference: { wkid: 4326 } };
+    }
+    return esriFeature;
+  });
+}
+
+async function syncToAGOL() {
+  const portalUrl = document.getElementById('agol-url').value.trim().replace(/\/+$/, '');
+  const token = getAgolToken();
+  const title = document.getElementById('agol-title').value.trim() || 'Walk Route Survey';
+  const statusEl = document.getElementById('agol-status');
+  statusEl.style.color = '#ffd700';
+
+  if (!portalUrl) { statusEl.textContent = 'Enter your portal URL.'; return; }
+  if (!token) { statusEl.textContent = 'Please log in first, or paste a token under Advanced.'; return; }
+
+  try {
+    // Get username if we don't have it yet (manual token path)
+    let username = agolUsername;
+    if (!username) {
+      statusEl.textContent = 'Verifying token...';
+      const selfRes = await fetch(`${portalUrl}/sharing/rest/community/self?f=json&token=${token}`);
+      const selfData = await selfRes.json();
+      if (selfData.error) throw new Error(selfData.error.message);
+      username = selfData.username;
+    }
+
+    statusEl.textContent = `Creating feature service as ${username}...`;
+
+    const createServiceBody = new URLSearchParams({
+      createParameters: JSON.stringify({
+        name: title.replace(/[^a-zA-Z0-9_]/g, '_') + '_' + Date.now(),
+        hasStaticData: false,
+        maxRecordCount: 10000,
+        supportedQueryFormats: 'JSON',
+        capabilities: 'Create,Query,Update,Delete',
+        spatialReference: { wkid: 4326 },
+        initialExtent: { xmin: -180, ymin: -90, xmax: 180, ymax: 90, spatialReference: { wkid: 4326 } },
+        allowGeometryUpdates: true
+      }),
+      targetType: 'featureService',
+      outputType: 'featureService',
+      f: 'json',
+      token: token
+    });
+
+    const createRes = await fetch(`${portalUrl}/sharing/rest/content/users/${username}/createService`, {
+      method: 'POST', body: createServiceBody
+    });
+    const createData = await createRes.json();
+    if (createData.error) throw new Error(createData.error.message);
+
+    const serviceUrl = createData.serviceurl;
+    const itemId = createData.itemId;
+    statusEl.textContent = 'Adding layers to service...';
+
+    const adminUrl = serviceUrl.replace('/rest/services/', '/rest/admin/services/');
+    const layerDefs = [
+      {
+        name: 'Route_Segments', geometryType: 'esriGeometryPolyline', type: 'Feature Layer',
+        objectIdField: 'OBJECTID',
+        fields: [
+          { name: 'OBJECTID', type: 'esriFieldTypeOID' },
+          { name: 'segment_type', type: 'esriFieldTypeString', length: 50 },
+          { name: 'layer', type: 'esriFieldTypeString', length: 50 },
+          { name: 'length_ft', type: 'esriFieldTypeInteger' }
+        ],
+        extent: { xmin: -180, ymin: -90, xmax: 180, ymax: 90, spatialReference: { wkid: 4326 } }
+      },
+      {
+        name: 'QR_Codes', geometryType: 'esriGeometryPoint', type: 'Feature Layer',
+        objectIdField: 'OBJECTID',
+        fields: [
+          { name: 'OBJECTID', type: 'esriFieldTypeOID' },
+          { name: 'label', type: 'esriFieldTypeString', length: 50 },
+          { name: 'layer', type: 'esriFieldTypeString', length: 50 }
+        ],
+        extent: { xmin: -180, ymin: -90, xmax: 180, ymax: 90, spatialReference: { wkid: 4326 } }
+      },
+      {
+        name: 'Room_Markers', geometryType: 'esriGeometryPoint', type: 'Feature Layer',
+        objectIdField: 'OBJECTID',
+        fields: [
+          { name: 'OBJECTID', type: 'esriFieldTypeOID' },
+          { name: 'label', type: 'esriFieldTypeString', length: 50 },
+          { name: 'layer', type: 'esriFieldTypeString', length: 50 }
+        ],
+        extent: { xmin: -180, ymin: -90, xmax: 180, ymax: 90, spatialReference: { wkid: 4326 } }
+      }
+    ];
+
+    const addLayerRes = await fetch(`${adminUrl}/addToDefinition`, {
+      method: 'POST',
+      body: new URLSearchParams({ addToDefinition: JSON.stringify({ layers: layerDefs }), f: 'json', token: token })
+    });
+    const addLayerData = await addLayerRes.json();
+    if (addLayerData.error) throw new Error(addLayerData.error.message);
+
+    statusEl.textContent = 'Uploading features...';
+
+    const geojson = buildFeatureCollection();
+    const lineFeatures = geojson.features.filter(f => f.geometry.type === 'LineString');
+    const qrFeatures = geojson.features.filter(f => f.properties.layer === 'qr-code');
+    const roomFeatures = geojson.features.filter(f => f.properties.layer === 'room');
+    const uploads = [];
+
+    if (lineFeatures.length > 0) {
+      uploads.push(fetch(`${serviceUrl}/0/addFeatures`, {
+        method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ features: JSON.stringify(geoJSONToEsriFeatures({ features: lineFeatures })), f: 'json', token })
+      }));
+    }
+    if (qrFeatures.length > 0) {
+      uploads.push(fetch(`${serviceUrl}/1/addFeatures`, {
+        method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ features: JSON.stringify(geoJSONToEsriFeatures({ features: qrFeatures })), f: 'json', token })
+      }));
+    }
+    if (roomFeatures.length > 0) {
+      uploads.push(fetch(`${serviceUrl}/2/addFeatures`, {
+        method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ features: JSON.stringify(geoJSONToEsriFeatures({ features: roomFeatures })), f: 'json', token })
+      }));
+    }
+    await Promise.all(uploads);
+
+    await fetch(`${portalUrl}/sharing/rest/content/users/${username}/items/${itemId}/update`, {
+      method: 'POST',
+      body: new URLSearchParams({ title, tags: 'walk-route,survey,floorplan', f: 'json', token })
+    });
+
+    statusEl.textContent = `Synced! "${title}" created in your AGOL content.`;
+    statusEl.style.color = '#2ecc71';
+    setStatus(`AGOL sync complete: "${title}" published.`);
+
+  } catch (err) {
+    statusEl.textContent = `Error: ${err.message}`;
+    statusEl.style.color = '#e94560';
+  }
+}
+
+// ============================================================
+// MAP SEARCH (Nominatim geocoder) — autocomplete + Enter to zoom
+// ============================================================
+let searchDebounce = null;
+let searchResults = [];
+let searchActiveIdx = -1;
+
+function flyToResult(item) {
+  if (!map) return;
+  const lng = parseFloat(item.lon), lat = parseFloat(item.lat);
+  // Use bounding box if available for better framing
+  if (item.boundingbox && item.boundingbox.length === 4) {
+    const [s, n, w, e] = item.boundingbox.map(parseFloat);
+    map.fitBounds([[w, s], [e, n]], { padding: 80, maxZoom: 19 });
+  } else {
+    map.flyTo({ center: [lng, lat], zoom: 18 });
+  }
+  const resultsEl = document.getElementById('map-search-results');
+  resultsEl.classList.remove('visible');
+  document.getElementById('search-input').value = item.display_name.split(',').slice(0, 2).join(', ');
+  setStatus(`Navigated to ${item.display_name.split(',').slice(0, 2).join(',')}`);
+}
+
+function renderSearchResults() {
+  const resultsEl = document.getElementById('map-search-results');
+  if (!searchResults.length) {
+    resultsEl.innerHTML = '<div class="search-result" style="color:#999;">No results</div>';
+    resultsEl.classList.add('visible');
+    return;
+  }
+  resultsEl.innerHTML = '';
+  searchResults.forEach((item, i) => {
+    const div = document.createElement('div');
+    div.className = 'search-result' + (i === searchActiveIdx ? ' active' : '');
+    div.textContent = item.display_name;
+    div.onmousedown = (e) => { e.preventDefault(); flyToResult(item); };
+    resultsEl.appendChild(div);
+  });
+  resultsEl.classList.add('visible');
+}
+
+async function doSearch(query, autoPickFirst = false) {
+  if (!query || query.length < 2) {
+    document.getElementById('map-search-results').classList.remove('visible');
+    return;
+  }
+
+  const resultsEl = document.getElementById('map-search-results');
+  if (!autoPickFirst) {
+    resultsEl.innerHTML = '<div class="search-result" style="color:#93A5CF;">Searching...</div>';
+    resultsEl.classList.add('visible');
+  }
+
+  try {
+    const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=6&addressdetails=0&q=${encodeURIComponent(query)}`);
+    const data = await res.json();
+    searchResults = data || [];
+    searchActiveIdx = -1;
+    if (autoPickFirst && searchResults.length) {
+      flyToResult(searchResults[0]);
+      return;
+    }
+    renderSearchResults();
+  } catch (err) {
+    resultsEl.innerHTML = '<div class="search-result" style="color:#e94560;">Search failed. Check connection.</div>';
+    resultsEl.classList.add('visible');
+  }
+}
+
+// Called by the "Go" button or Enter — zoom to best match
+function searchPlace(fromButton = false) {
+  const query = document.getElementById('search-input').value.trim();
+  // If we already have results, jump to the first (or the active one)
+  if (searchResults.length) {
+    flyToResult(searchResults[searchActiveIdx >= 0 ? searchActiveIdx : 0]);
+    return;
+  }
+  doSearch(query, true);
+}
+
+// Attach listeners after DOM is ready
+(function setupSearchListeners() {
+  const input = document.getElementById('search-input');
+
+  input.addEventListener('input', () => {
+    clearTimeout(searchDebounce);
+    const q = input.value.trim();
+    if (q.length < 2) {
+      searchResults = [];
+      document.getElementById('map-search-results').classList.remove('visible');
+      return;
+    }
+    searchDebounce = setTimeout(() => doSearch(q, false), 300);
+  });
+
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      searchPlace();
+    } else if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      if (!searchResults.length) return;
+      searchActiveIdx = (searchActiveIdx + 1) % searchResults.length;
+      renderSearchResults();
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (!searchResults.length) return;
+      searchActiveIdx = searchActiveIdx <= 0 ? searchResults.length - 1 : searchActiveIdx - 1;
+      renderSearchResults();
+    } else if (e.key === 'Escape') {
+      document.getElementById('map-search-results').classList.remove('visible');
+    }
+  });
+
+  input.addEventListener('focus', () => {
+    if (searchResults.length) {
+      document.getElementById('map-search-results').classList.add('visible');
+    }
+  });
+})();
+
+// Close search results when clicking elsewhere
+document.addEventListener('click', (e) => {
+  if (!e.target.closest('#map-search')) {
+    document.getElementById('map-search-results').classList.remove('visible');
+  }
+});
+
+// ============================================================
+// UNDO / CLEAR
+// ============================================================
+function undoLast() {
+  if (currentLine) {
+    if (currentLine.coords.length > 1) { currentLine.coords.pop(); updateCurrentVertices(); setStatus('Undid last point.'); }
+    else { currentLine = null; clearCurrentLineLayers(); setStatus('Drawing cancelled.'); }
+    return;
+  }
+  if (!drawHistory.length) { setStatus('Nothing to undo.'); return; }
+  const last = drawHistory.pop();
+  if (last.action === 'line') { segments[last.type].lines.splice(last.index, 1); updateSegmentLayer(last.type); updateStats(); setStatus(`Undid ${last.type} segment.`); }
+  else if (last.action === 'qr') { qrPoints.splice(last.index, 1); updateQRLayer(); updateStats(); setStatus('Undid QR code.'); }
+  else if (last.action === 'room') { roomMarkers.splice(last.index, 1); updateRoomMarkers(); updateStats(); setStatus('Undid room marker.'); }
+}
+
+function clearAll() {
+  fpPoints.length = 0; mapPoints.length = 0; georefDone = false;
+  fpZoom = 1; fpPanX = 0; fpPanY = 0;
+  if (!panelCollapsed) { /* already showing */ } else toggleFloorplanPanel();
+  drawFloorplan();
+  for (const type of Object.keys(segments)) { segments[type].lines = []; updateSegmentLayer(type); }
+  qrPoints.length = 0; updateQRLayer();
+  roomMarkers.length = 0; updateRoomMarkers();
+  currentLine = null; clearCurrentLineLayers(); drawHistory.length = 0;
+  if (map) {
+    if (map.getLayer('floorplan-overlay')) map.removeLayer('floorplan-overlay');
+    if (map.getSource('floorplan-overlay')) map.removeSource('floorplan-overlay');
+    if (map.getSource('georef-map-points')) map.getSource('georef-map-points').setData({ type: 'FeatureCollection', features: [] });
+  }
+  updateStats();
+  mode = null; activeSegType = null; workflowStep = 1;
+  for (let i = 1; i <= 4; i++) document.getElementById(`step-${i}`).classList.remove('done','current');
+  document.getElementById('step-1').classList.add('current');
+  document.querySelectorAll('.btn.active').forEach(b => b.classList.remove('active'));
+  updateCursor();
+  setStatus('All cleared. Step 1: click 4 points on the floorplan.');
+}
+
+// ============================================================
+// STATUS / KEYBOARD
+// ============================================================
+function setStatus(msg) { document.getElementById('status-bar').textContent = msg; }
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    if (document.getElementById('step-popup-overlay').classList.contains('visible')) { dismissPopup(); return; }
+    if (document.getElementById('agol-modal-overlay').classList.contains('visible')) { closeAgolModal(); return; }
+    if (currentLine) { currentLine = null; clearCurrentLineLayers(); setStatus('Drawing cancelled.'); }
+  }
+  if (e.ctrlKey && e.key === 'z') { e.preventDefault(); undoLast(); }
+  if (e.key === 'Enter' && mode === 'draw' && currentLine) finishCurrentLine();
+});
+
+// Init
+window.addEventListener('load', () => {
+  setTimeout(() => { if (!map) initMap(); }, 300);
+  activateStep(1);
+  showStepPopup(1);
+});
+</script>
+</body>
+</html>
